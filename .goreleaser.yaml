@@ -1,0 +1,54 @@
+version: 2
+
+project_name: pomelo
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: pomelo
+    main: ./cmd/pomelo
+    binary: pomelo
+    goos: [darwin]
+    goarch: [amd64, arm64]
+    env:
+      - CGO_ENABLED=0
+    ldflags:
+      - -s -w -X github.com/eskimetalci/pomelo-cli/internal/cli.version={{ .Version }}
+
+universal_binaries:
+  - id: pomelo
+    replace: true
+
+archives:
+  - id: pomelo
+    formats: [tar.gz]
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+brews:
+  - name: pomelo
+    repository:
+      owner: eskimetalci
+      name: homebrew-pomelo
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    directory: Formula
+    homepage: "https://github.com/eskimetalci/pomelo-cli"
+    description: "A git-aware Pomodoro focus timer for the terminal"
+    license: "MIT"
+    install: |
+      bin.install "pomelo"
+    test: |
+      system "#{bin}/pomelo", "version"

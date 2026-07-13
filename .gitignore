@@ -1,0 +1,4 @@
+/dist/
+/pomelo
+*.test
+*.out
