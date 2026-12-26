@@ -95,7 +95,9 @@ func (s *runningSession) run() error {
 	defer signal.Stop(sigCh)
 
 	fmt.Print(s.headerLine() + "\r\n")
-	if isTerminal {
+	if isTerminal && s.machine.Config.IsFree() {
+		fmt.Print("[space] pause/resume   [s] stats   [q] stop\r\n")
+	} else if isTerminal {
 		fmt.Print("[space] pause/resume   [n] skip   [s] stats   [q] stop\r\n")
 	} else {
 		fmt.Print("(no TTY detected — control this session with `pomelo pause|resume|skip|stop|switch` from another terminal)\r\n")
