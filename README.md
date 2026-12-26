@@ -5,7 +5,7 @@ Pomodoro-style focus timer, automatically detects the git branch you're
 working on, and logs focus time against that branch — and, optionally, a
 freeform task label — so you can see where your focus time actually went.
 
-Inspired by [pomelo_remake](https://github.com/eskimetalci/pomelo_remake), a
+Inspired by [Pomelo](https://pomelo.meloflow.dev), a
 Pomodoro/task-manager app for iOS/Android. `pomelo` is a from-scratch,
 dev-focused rewrite: it reuses that app's timer phase logic, presets, and
 time-log data shape, but adds the thing the app never had — automatic git
