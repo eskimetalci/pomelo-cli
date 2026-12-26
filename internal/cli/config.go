@@ -54,7 +54,8 @@ func init() {
 
 	configCmd.AddCommand(&cobra.Command{
 		Use:   "get <key>",
-		Short: "Print a config value (default_preset|auto_advance|reminders.enabled|reminders.complete_on_session_end|notifications.enabled)",
+		Short: "Print a config value",
+		Long:  "Print a config value. Keys: " + configKeys,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := config.Load()
@@ -73,6 +74,7 @@ func init() {
 	configCmd.AddCommand(&cobra.Command{
 		Use:   "set <key> <value>",
 		Short: "Set a config value",
+		Long:  "Set a config value. Keys: " + configKeys + ", and auto_advance to set both auto_start keys at once",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := config.Load()
@@ -109,12 +111,25 @@ func init() {
 	})
 }
 
+const configKeys = "default_preset, auto_start_break, auto_start_focus, long_break_enabled, keep_awake, " +
+	"free.remind_after_minutes, reminders.enabled, reminders.complete_on_session_end, notifications.enabled"
+
 func getConfigKey(cfg config.Config, key string) (string, error) {
 	switch key {
 	case "default_preset":
 		return cfg.DefaultPreset, nil
-	case "auto_advance":
-		return strconv.FormatBool(cfg.AutoAdvance), nil
+	case "auto_start_break":
+		return strconv.FormatBool(cfg.AutoStartBreak), nil
+	case "auto_start_focus":
+		return strconv.FormatBool(cfg.AutoStartFocus), nil
+	case "auto_advance": // the old single switch: true when both halves are
+		return strconv.FormatBool(cfg.AutoStartBreak && cfg.AutoStartFocus), nil
+	case "long_break_enabled":
+		return strconv.FormatBool(cfg.LongBreakEnabled), nil
+	case "keep_awake":
+		return strconv.FormatBool(cfg.KeepAwake), nil
+	case "free.remind_after_minutes":
+		return strconv.Itoa(cfg.Free.RemindAfterMinutes), nil
 	case "reminders.enabled":
 		return strconv.FormatBool(cfg.Reminders.Enabled), nil
 	case "reminders.complete_on_session_end":
@@ -135,12 +150,42 @@ func setConfigKey(cfg *config.Config, key, value string) error {
 			return fmt.Errorf("unknown preset %q", value)
 		}
 		cfg.DefaultPreset = value
+	case "auto_start_break":
+		b, err := boolVal()
+		if err != nil {
+			return err
+		}
+		cfg.AutoStartBreak = b
+	case "auto_start_focus":
+		b, err := boolVal()
+		if err != nil {
+			return err
+		}
+		cfg.AutoStartFocus = b
 	case "auto_advance":
 		b, err := boolVal()
 		if err != nil {
 			return err
 		}
-		cfg.AutoAdvance = b
+		cfg.AutoStartBreak, cfg.AutoStartFocus = b, b
+	case "long_break_enabled":
+		b, err := boolVal()
+		if err != nil {
+			return err
+		}
+		cfg.LongBreakEnabled = b
+	case "keep_awake":
+		b, err := boolVal()
+		if err != nil {
+			return err
+		}
+		cfg.KeepAwake = b
+	case "free.remind_after_minutes":
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 {
+			return fmt.Errorf("free.remind_after_minutes must be a whole number of minutes, 0 for never")
+		}
+		cfg.Free.RemindAfterMinutes = n
 	case "reminders.enabled":
 		b, err := boolVal()
 		if err != nil {

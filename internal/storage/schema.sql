@@ -47,6 +47,15 @@ CREATE TABLE IF NOT EXISTS segments (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- One row per Pomodoro focus phase that ran to its end, so the position
+-- in the cycle can carry over from one session to the next within a day.
+CREATE TABLE IF NOT EXISTS focus_completions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_uid TEXT NOT NULL REFERENCES sessions(session_uid),
+  completed_at DATETIME NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_focus_completions_at ON focus_completions(completed_at);
 CREATE INDEX IF NOT EXISTS idx_segments_session ON segments(session_uid);
 CREATE INDEX IF NOT EXISTS idx_segments_task    ON segments(task_id);
 CREATE INDEX IF NOT EXISTS idx_segments_branch  ON segments(branch_id);

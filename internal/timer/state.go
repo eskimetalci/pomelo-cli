@@ -17,19 +17,20 @@ var ErrNoState = errors.New("timer: no session state found")
 // terminal) can inspect or control the running session without needing to
 // share memory with the owning process.
 type State struct {
-	PID         int       `json:"pid"`
-	SessionUID  string    `json:"session_uid"`
-	PresetName  string    `json:"preset_name"`
-	Phase       Phase     `json:"phase"`
-	Status      Status    `json:"status"`
-	CycleNumber int       `json:"cycle_number"`
-	CycleLength int       `json:"cycle_length"`
-	TaskName    string    `json:"task_name,omitempty"`
-	RepoName    string    `json:"repo_name,omitempty"`
-	BranchName  string    `json:"branch_name,omitempty"`
+	PID         int    `json:"pid"`
+	SessionUID  string `json:"session_uid"`
+	PresetName  string `json:"preset_name"`
+	Mode        Mode   `json:"mode,omitempty"`
+	Phase       Phase  `json:"phase"`
+	Status      Status `json:"status"`
+	CycleNumber int    `json:"cycle_number"`
+	CycleLength int    `json:"cycle_length"`
+	TaskName    string `json:"task_name,omitempty"`
+	RepoName    string `json:"repo_name,omitempty"`
+	BranchName  string `json:"branch_name,omitempty"`
 
 	PhaseStartedAt   time.Time `json:"phase_started_at"`
-	PhaseEndsAt      time.Time `json:"phase_ends_at,omitempty"`      // valid when Status == running
+	PhaseEndsAt      time.Time `json:"phase_ends_at,omitempty"`     // valid when Status == running
 	RemainingSeconds int       `json:"remaining_seconds,omitempty"` // valid when Status == paused
 
 	UpdatedAt time.Time `json:"updated_at"`
@@ -50,6 +51,15 @@ func (s State) Remaining(now time.Time) time.Duration {
 	default:
 		return 0
 	}
+}
+
+// Elapsed computes how long a free session has been counting, from the
+// snapshot alone. It is zero for a Pomodoro run.
+func (s State) Elapsed(now time.Time) time.Duration {
+	if s.Mode != ModeFree {
+		return 0
+	}
+	return FreeSessionCap - s.Remaining(now)
 }
 
 // WriteState atomically writes s to path (write-to-temp then rename, so

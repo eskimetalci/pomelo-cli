@@ -11,7 +11,7 @@ func baseTime() time.Time {
 
 func TestNewMachine_StartsAtFocusCycle1(t *testing.T) {
 	now := baseTime()
-	cfg := Config{FocusMinutes: 25, ShortBreakMinutes: 5, LongBreakMinutes: 15, CycleLength: 2, AutoAdvance: true}
+	cfg := Config{FocusMinutes: 25, ShortBreakMinutes: 5, LongBreakMinutes: 15, CycleLength: 2, LongBreakEnabled: true, AutoStartBreak: true, AutoStartFocus: true}
 	m := NewMachine(cfg, "sess-1", now)
 
 	if m.Phase != PhaseFocus || m.CycleNumber != 1 || m.Status != StatusRunning {
@@ -24,7 +24,7 @@ func TestNewMachine_StartsAtFocusCycle1(t *testing.T) {
 
 func TestFullCycle_AutoAdvance(t *testing.T) {
 	now := baseTime()
-	cfg := Config{FocusMinutes: 25, ShortBreakMinutes: 5, LongBreakMinutes: 15, CycleLength: 2, AutoAdvance: true}
+	cfg := Config{FocusMinutes: 25, ShortBreakMinutes: 5, LongBreakMinutes: 15, CycleLength: 2, LongBreakEnabled: true, AutoStartBreak: true, AutoStartFocus: true}
 	m := NewMachine(cfg, "sess-1", now)
 
 	// Focus 1 -> shortBreak
@@ -76,7 +76,7 @@ func TestFullCycle_AutoAdvance(t *testing.T) {
 
 func TestCompletePhaseIfExpired_NotYetDue(t *testing.T) {
 	now := baseTime()
-	cfg := Config{FocusMinutes: 25, ShortBreakMinutes: 5, LongBreakMinutes: 15, CycleLength: 4, AutoAdvance: true}
+	cfg := Config{FocusMinutes: 25, ShortBreakMinutes: 5, LongBreakMinutes: 15, CycleLength: 4, LongBreakEnabled: true, AutoStartBreak: true, AutoStartFocus: true}
 	m := NewMachine(cfg, "sess-1", now)
 
 	_, ok := m.CompletePhaseIfExpired(now.Add(10 * time.Minute))
@@ -87,7 +87,7 @@ func TestCompletePhaseIfExpired_NotYetDue(t *testing.T) {
 
 func TestAutoAdvanceOff_WaitsForAdvance(t *testing.T) {
 	now := baseTime()
-	cfg := Config{FocusMinutes: 25, ShortBreakMinutes: 5, LongBreakMinutes: 15, CycleLength: 4, AutoAdvance: false}
+	cfg := Config{FocusMinutes: 25, ShortBreakMinutes: 5, LongBreakMinutes: 15, CycleLength: 4, LongBreakEnabled: true}
 	m := NewMachine(cfg, "sess-1", now)
 
 	now = now.Add(25 * time.Minute)
@@ -117,7 +117,7 @@ func TestAutoAdvanceOff_WaitsForAdvance(t *testing.T) {
 
 func TestPauseResume(t *testing.T) {
 	now := baseTime()
-	cfg := Config{FocusMinutes: 25, ShortBreakMinutes: 5, LongBreakMinutes: 15, CycleLength: 4, AutoAdvance: true}
+	cfg := Config{FocusMinutes: 25, ShortBreakMinutes: 5, LongBreakMinutes: 15, CycleLength: 4, LongBreakEnabled: true, AutoStartBreak: true, AutoStartFocus: true}
 	m := NewMachine(cfg, "sess-1", now)
 
 	now = now.Add(10 * time.Minute)
@@ -151,7 +151,7 @@ func TestPauseResume(t *testing.T) {
 
 func TestSkip_ForcesCompletionEarly(t *testing.T) {
 	now := baseTime()
-	cfg := Config{FocusMinutes: 25, ShortBreakMinutes: 5, LongBreakMinutes: 15, CycleLength: 4, AutoAdvance: true}
+	cfg := Config{FocusMinutes: 25, ShortBreakMinutes: 5, LongBreakMinutes: 15, CycleLength: 4, LongBreakEnabled: true, AutoStartBreak: true, AutoStartFocus: true}
 	m := NewMachine(cfg, "sess-1", now)
 
 	skipAt := now.Add(2 * time.Minute)
@@ -169,10 +169,148 @@ func TestSkip_ForcesCompletionEarly(t *testing.T) {
 
 func TestStop(t *testing.T) {
 	now := baseTime()
-	cfg := Config{FocusMinutes: 25, ShortBreakMinutes: 5, LongBreakMinutes: 15, CycleLength: 4, AutoAdvance: true}
+	cfg := Config{FocusMinutes: 25, ShortBreakMinutes: 5, LongBreakMinutes: 15, CycleLength: 4, LongBreakEnabled: true, AutoStartBreak: true, AutoStartFocus: true}
 	m := NewMachine(cfg, "sess-1", now)
 	m.Stop()
 	if m.Status != StatusStopped {
 		t.Fatalf("expected StatusStopped, got %v", m.Status)
+	}
+}
+
+func pomodoro(cycle int) Config {
+	return Config{FocusMinutes: 25, ShortBreakMinutes: 5, LongBreakMinutes: 15, CycleLength: cycle,
+		LongBreakEnabled: true, AutoStartBreak: true, AutoStartFocus: true}
+}
+
+func TestFree_CountsUpAndPausedTimeDoesNotCount(t *testing.T) {
+	now := baseTime()
+	m := NewMachine(FreeConfig(), "sess-1", now)
+
+	if got := m.Elapsed(now); got != 0 {
+		t.Fatalf("Elapsed at start = %v, want 0", got)
+	}
+	now = now.Add(40 * time.Minute)
+	if got, want := m.Elapsed(now), 40*time.Minute; got != want {
+		t.Errorf("Elapsed = %v, want %v", got, want)
+	}
+
+	if err := m.Pause(now); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Hour) // away from the desk
+	if got, want := m.Elapsed(now), 40*time.Minute; got != want {
+		t.Errorf("Elapsed while paused = %v, want %v", got, want)
+	}
+	if err := m.Resume(now); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(5 * time.Minute)
+	if got, want := m.Elapsed(now), 45*time.Minute; got != want {
+		t.Errorf("Elapsed after resume = %v, want %v", got, want)
+	}
+}
+
+func TestFree_StopsItselfAtTheCap(t *testing.T) {
+	start := baseTime()
+	m := NewMachine(FreeConfig(), "sess-1", start)
+
+	if _, ok := m.CompletePhaseIfExpired(start.Add(FreeSessionCap - time.Second)); ok {
+		t.Fatal("ended before the cap")
+	}
+	res, ok := m.CompletePhaseIfExpired(start.Add(FreeSessionCap + time.Minute))
+	if !ok {
+		t.Fatal("expected the session to end at the cap")
+	}
+	if !res.SessionEnded || res.FinishedPhase != PhaseFocus {
+		t.Errorf("unexpected result: %+v", res)
+	}
+	if want := start.Add(FreeSessionCap); !res.EndedAt.Equal(want) {
+		t.Errorf("EndedAt = %v, want the cap %v", res.EndedAt, want)
+	}
+	if m.Status != StatusStopped {
+		t.Errorf("Status = %v, want stopped", m.Status)
+	}
+}
+
+func TestFree_HasNothingToSkip(t *testing.T) {
+	m := NewMachine(FreeConfig(), "sess-1", baseTime())
+	if _, err := m.Skip(baseTime().Add(time.Minute)); err != ErrFreeNoPhases {
+		t.Errorf("Skip error = %v, want ErrFreeNoPhases", err)
+	}
+	if m.Status != StatusRunning {
+		t.Errorf("Status = %v, want still running", m.Status)
+	}
+}
+
+func TestLongBreakOff_EveryBreakIsShortAndTheCountWraps(t *testing.T) {
+	now := baseTime()
+	cfg := pomodoro(2)
+	cfg.LongBreakEnabled = false
+	m := NewMachine(cfg, "sess-1", now)
+
+	want := []struct {
+		phase Phase
+		cycle int
+	}{
+		{PhaseShortBreak, 1}, {PhaseFocus, 2}, {PhaseShortBreak, 2}, {PhaseFocus, 1}, {PhaseShortBreak, 1},
+	}
+	for i, w := range want {
+		res, err := m.Skip(now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.IsCycleComplete {
+			t.Errorf("step %d: cycle reported complete with long breaks off", i)
+		}
+		if m.Phase != w.phase || m.CycleNumber != w.cycle {
+			t.Errorf("step %d: got %v cycle %d, want %v cycle %d", i, m.Phase, m.CycleNumber, w.phase, w.cycle)
+		}
+	}
+}
+
+func TestAutoStart_BreakAndFocusAreSeparate(t *testing.T) {
+	now := baseTime()
+	cfg := pomodoro(4)
+	cfg.AutoStartFocus = false // breaks start by themselves, focus waits
+	m := NewMachine(cfg, "sess-1", now)
+
+	now = now.Add(25 * time.Minute)
+	if _, ok := m.CompletePhaseIfExpired(now); !ok {
+		t.Fatal("focus should have ended")
+	}
+	if m.Phase != PhaseShortBreak || m.Status != StatusRunning {
+		t.Fatalf("after focus: got %v %v, want a running short break", m.Phase, m.Status)
+	}
+
+	now = now.Add(5 * time.Minute)
+	if _, ok := m.CompletePhaseIfExpired(now); !ok {
+		t.Fatal("break should have ended")
+	}
+	if m.Status != StatusCompleted {
+		t.Fatalf("after break: status %v, want completed (waiting)", m.Status)
+	}
+	if err := m.Advance(now); err != nil {
+		t.Fatal(err)
+	}
+	if m.Phase != PhaseFocus || m.CycleNumber != 2 {
+		t.Errorf("after Advance: got %v cycle %d, want focus cycle 2", m.Phase, m.CycleNumber)
+	}
+}
+
+func TestNewMachineAtCycle_PicksUpPartWayAndReachesTheLongBreak(t *testing.T) {
+	now := baseTime()
+	m := NewMachineAtCycle(pomodoro(4), "sess-1", now, 4)
+	if m.CycleNumber != 4 {
+		t.Fatalf("CycleNumber = %d, want 4", m.CycleNumber)
+	}
+	res, ok := m.CompletePhaseIfExpired(now.Add(25 * time.Minute))
+	if !ok || !res.IsCycleComplete || m.Phase != PhaseLongBreak {
+		t.Errorf("got ok=%v result=%+v phase=%v, want a long break", ok, res, m.Phase)
+	}
+
+	for _, bad := range []int{0, -1, 5} {
+		if got := NewMachineAtCycle(pomodoro(4), "sess-1", now, bad).CycleNumber; got != 1 {
+			t.Errorf("cycle %d: started at %d, want 1", bad, got)
+		}
 	}
 }

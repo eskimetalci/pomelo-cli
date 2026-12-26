@@ -34,10 +34,16 @@ func init() {
 				return nil
 			}
 
-			remaining := state.Remaining(time.Now())
-			fmt.Printf("Phase:     %s (cycle %d/%d)\n", state.Phase, state.CycleNumber, state.CycleLength)
-			fmt.Printf("Status:    %s\n", state.Status)
-			fmt.Printf("Remaining: %s\n", formatDuration(remaining))
+			now := time.Now()
+			if state.Mode == timer.ModeFree {
+				fmt.Printf("Mode:      free\n")
+				fmt.Printf("Status:    %s\n", state.Status)
+				fmt.Printf("Elapsed:   %s\n", formatElapsed(state.Elapsed(now)))
+			} else {
+				fmt.Printf("Phase:     %s (cycle %d/%d)\n", state.Phase, state.CycleNumber, state.CycleLength)
+				fmt.Printf("Status:    %s\n", state.Status)
+				fmt.Printf("Remaining: %s\n", formatDuration(state.Remaining(now)))
+			}
 			if state.TaskName != "" {
 				fmt.Printf("Task:      %s\n", state.TaskName)
 			}
