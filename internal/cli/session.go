@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"os/signal"
@@ -12,9 +11,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/eskimetalci/pomelo-cli/internal/config"
-	"github.com/eskimetalci/pomelo-cli/internal/notify"
 	"github.com/eskimetalci/pomelo-cli/internal/paths"
-	"github.com/eskimetalci/pomelo-cli/internal/reminders"
 	"github.com/eskimetalci/pomelo-cli/internal/storage"
 	"github.com/eskimetalci/pomelo-cli/internal/timer"
 )
@@ -42,6 +39,13 @@ type runningSession struct {
 	// (after a pause) and on task switch, so a paused interval or a
 	// pre-switch interval is never double-counted or mis-attributed.
 	segmentStartedAt time.Time
+
+	// Free sessions only: remindAfter is when to send the one "you've been
+	// focusing for…" notification (0 for none), and done is closed when
+	// the session reaches its cap and ends itself.
+	remindAfter time.Duration
+	reminded    bool
+	done        chan struct{}
 }
 
 func (s *runningSession) run() error {
@@ -132,6 +136,10 @@ func (s *runningSession) run() error {
 			s.doStop()
 			fmt.Print("\r\nStopped.\r\n")
 			return nil
+
+		case <-s.done:
+			fmt.Print("\r\nFree session reached 8 hours and was stopped.\r\n")
+			return nil
 		}
 	}
 }
@@ -153,28 +161,40 @@ func (s *runningSession) tick(statePath string) {
 	now := time.Now()
 	if res, ok := s.machine.CompletePhaseIfExpired(now); ok {
 		s.onPhaseFinished(res)
+		if res.SessionEnded {
+			s.finishCapped(res.EndedAt)
+			return
+		}
 		s.writeState(statePath)
 	}
+	s.maybeRemind(now)
 }
 
 func (s *runningSession) onPhaseFinished(res timer.PhaseResult) {
 	_ = s.closeSegment(res.FinishedPhase, res.FinishedCycleNumber, s.segmentStartedAt, res.EndedAt)
 	s.segmentStartedAt = res.EndedAt
+	if res.SessionEnded {
+		return
+	}
+	if res.FinishedPhase == timer.PhaseFocus {
+		_ = s.db.RecordFocusCompletion(s.machine.SessionUID, res.EndedAt)
+	}
 
 	switch s.machine.Status {
 	case timer.StatusRunning:
-		notify.Notify("pomelo", fmt.Sprintf("%s complete — starting %s", phaseLabel(res.FinishedPhase), phaseLabel(s.machine.Phase)))
+		s.notify(fmt.Sprintf("%s complete — starting %s", phaseLabel(res.FinishedPhase), phaseLabel(s.machine.Phase)))
 	case timer.StatusCompleted:
-		notify.Notify("pomelo", fmt.Sprintf("%s complete — press n or run `pomelo skip` to continue", phaseLabel(res.FinishedPhase)))
+		s.notify(fmt.Sprintf("%s complete — press n or run `pomelo skip` to continue", phaseLabel(res.FinishedPhase)))
 	}
 }
 
-// closeSegment logs the just-finished span of active time, if any elapsed.
+// closeSegment logs the just-finished span of active time. A stretch
+// shorter than minLoggableSegment is dropped, as in the Pomelo app.
 func (s *runningSession) closeSegment(phase timer.Phase, cycleNumber int, startedAt, endedAt time.Time) error {
-	dur := int(endedAt.Sub(startedAt).Seconds())
-	if dur <= 0 {
+	if endedAt.Sub(startedAt) < minLoggableSegment {
 		return nil
 	}
+	dur := int(endedAt.Sub(startedAt).Seconds())
 	return s.db.CreateSegment(storage.NewSegmentParams{
 		SessionUID:      s.machine.SessionUID,
 		TaskID:          s.taskID,
@@ -251,16 +271,7 @@ func (s *runningSession) doStop() {
 	}
 	s.machine.Stop()
 	_ = s.db.EndSession(s.machine.SessionUID, now, "stopped")
-
-	if s.taskID != nil && s.reminderID != "" && s.cfg.Reminders.Enabled && s.cfg.Reminders.CompleteOnSessionEnd {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_ = reminders.Complete(ctx, s.reminderID)
-		cancel()
-	}
-
-	if statePath, err := paths.StateFile(); err == nil {
-		_ = timer.ClearState(statePath)
-	}
+	s.cleanUpAfterSession()
 }
 
 func (s *runningSession) handleCommand(cmd timer.Command) (resp timer.Response, shouldExit bool) {
@@ -311,6 +322,7 @@ func (s *runningSession) writeState(statePath string) {
 		PID:            os.Getpid(),
 		SessionUID:     s.machine.SessionUID,
 		PresetName:     s.presetName,
+		Mode:           s.machine.Config.Mode,
 		Phase:          s.machine.Phase,
 		Status:         s.machine.Status,
 		CycleNumber:    s.machine.CycleNumber,
@@ -330,6 +342,10 @@ func (s *runningSession) writeState(statePath string) {
 }
 
 func (s *runningSession) redraw() {
+	if s.machine.Config.IsFree() {
+		s.redrawFree()
+		return
+	}
 	remaining := s.machine.Remaining(time.Now())
 	fmt.Printf("\r\x1b[K%s  %s  cycle %d/%d%s",
 		phaseLabel(s.machine.Phase), formatDuration(remaining),
@@ -338,6 +354,11 @@ func (s *runningSession) redraw() {
 
 func (s *runningSession) headerLine() string {
 	parts := []string{fmt.Sprintf("Starting %q session", s.presetName)}
+	if s.machine.Config.IsFree() {
+		parts = []string{"Starting a free session (counts up until you stop it, 8h at most)"}
+	} else if s.machine.CycleNumber > 1 {
+		parts = append(parts, fmt.Sprintf("continuing today at cycle %d/%d", s.machine.CycleNumber, s.machine.Config.CycleLength))
+	}
 	if s.branchName != "" {
 		parts = append(parts, fmt.Sprintf("branch %s (%s)", s.branchName, s.repoName))
 	}

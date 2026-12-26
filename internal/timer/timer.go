@@ -27,18 +27,48 @@ const (
 	StatusStopped   Status = "stopped"
 )
 
+// Mode is how the timer runs. The zero value is ModePomodoro.
+type Mode string
+
+const (
+	// ModePomodoro counts down through focus and break phases, in cycles.
+	ModePomodoro Mode = "pomodoro"
+	// ModeFree is one session that counts up from zero with no breaks,
+	// until it is stopped or reaches FreeSessionCap.
+	ModeFree Mode = "free"
+)
+
+// FreeSessionCap is when a free session stops itself, so a forgotten
+// timer can't run on. It matches the Pomelo app.
+const FreeSessionCap = 8 * time.Hour
+
 // Config is a fully-resolved timer configuration (a preset plus any
 // per-run overrides already applied).
 type Config struct {
+	Mode              Mode
 	FocusMinutes      int
 	ShortBreakMinutes int
 	LongBreakMinutes  int
 	CycleLength       int // number of focus phases per big cycle before a long break
-	AutoAdvance       bool
+
+	// LongBreakEnabled false means every break is a short one.
+	LongBreakEnabled bool
+	// AutoStartBreak starts the break as soon as a focus phase ends;
+	// AutoStartFocus starts the next focus phase as soon as a break ends.
+	// When off, the machine waits in StatusCompleted for Advance.
+	AutoStartBreak bool
+	AutoStartFocus bool
 }
 
-// PhaseDuration returns how long phase p lasts under this config.
+// IsFree reports whether this is a free (count-up) session.
+func (c Config) IsFree() bool { return c.Mode == ModeFree }
+
+// PhaseDuration returns how long phase p lasts under this config. A free
+// session is a single focus phase that lasts until the cap.
 func (c Config) PhaseDuration(p Phase) time.Duration {
+	if c.IsFree() && p == PhaseFocus {
+		return FreeSessionCap
+	}
 	switch p {
 	case PhaseFocus:
 		return time.Duration(c.FocusMinutes) * time.Minute
@@ -55,6 +85,7 @@ var (
 	ErrNotRunning   = errors.New("timer: not running")
 	ErrNotPaused    = errors.New("timer: not paused")
 	ErrNotCompleted = errors.New("timer: no pending phase to advance to")
+	ErrFreeNoPhases = errors.New("timer: a free session has no phases to skip")
 )
 
 // PhaseResult describes a phase that just finished, for the caller to log
@@ -65,6 +96,7 @@ type PhaseResult struct {
 	StartedAt           time.Time
 	EndedAt             time.Time
 	IsCycleComplete     bool // true when the finished phase was the last focus phase before a long break
+	SessionEnded        bool // true when a free session reached FreeSessionCap and stopped itself
 }
 
 // Machine is a single Pomodoro run: a sequence of focus/break phases.
@@ -83,13 +115,23 @@ type Machine struct {
 	pendingCycleNumber int
 }
 
-// NewMachine starts a fresh run at the first focus phase.
+// NewMachine starts a fresh run at the first focus phase of a cycle.
 func NewMachine(cfg Config, sessionUID string, now time.Time) *Machine {
+	return NewMachineAtCycle(cfg, sessionUID, now, 1)
+}
+
+// NewMachineAtCycle starts a fresh run at a focus phase part-way through a
+// cycle, so the position can carry over from earlier sessions. A
+// cycleNumber outside 1..CycleLength starts at 1.
+func NewMachineAtCycle(cfg Config, sessionUID string, now time.Time, cycleNumber int) *Machine {
+	if cycleNumber < 1 || cycleNumber > cfg.CycleLength {
+		cycleNumber = 1
+	}
 	m := &Machine{
 		Config:         cfg,
 		SessionUID:     sessionUID,
 		Phase:          PhaseFocus,
-		CycleNumber:    1,
+		CycleNumber:    cycleNumber,
 		Status:         StatusRunning,
 		PhaseStartedAt: now,
 	}
@@ -108,6 +150,20 @@ func (m *Machine) Remaining(now time.Time) time.Duration {
 			d = 0
 		}
 		return d
+	default:
+		return 0
+	}
+}
+
+// Elapsed returns how long a free session has been counting, not
+// including paused time. It is zero for a Pomodoro run.
+func (m *Machine) Elapsed(now time.Time) time.Duration {
+	if !m.Config.IsFree() {
+		return 0
+	}
+	switch m.Status {
+	case StatusRunning, StatusPaused:
+		return FreeSessionCap - m.Remaining(now)
 	default:
 		return 0
 	}
@@ -157,9 +213,12 @@ func (m *Machine) CompletePhaseIfExpired(now time.Time) (PhaseResult, bool) {
 }
 
 // Skip force-finishes the current phase right now, regardless of whether
-// its time is up, and applies the same auto-advance/pending-completion
-// logic as a natural expiry.
+// its time is up, and applies the same auto-start/pending-completion
+// logic as a natural expiry. A free session has nothing to skip to.
 func (m *Machine) Skip(now time.Time) (PhaseResult, error) {
+	if m.Config.IsFree() {
+		return PhaseResult{}, ErrFreeNoPhases
+	}
 	if m.Status != StatusRunning && m.Status != StatusPaused {
 		return PhaseResult{}, ErrNotRunning
 	}
@@ -174,10 +233,22 @@ func (m *Machine) completePhase(endedAt time.Time) PhaseResult {
 		EndedAt:             endedAt,
 	}
 
+	if m.Config.IsFree() {
+		// The cap was reached: the session is over, with no break to offer.
+		m.Status = StatusStopped
+		result.SessionEnded = true
+		return result
+	}
+
 	next, nextCycleNumber, cycleComplete := m.nextPhase()
 	result.IsCycleComplete = cycleComplete
 
-	if m.Config.AutoAdvance {
+	autoStart := m.Config.AutoStartBreak
+	if next == PhaseFocus {
+		autoStart = m.Config.AutoStartFocus
+	}
+
+	if autoStart {
 		m.Phase = next
 		m.CycleNumber = nextCycleNumber
 		m.Status = StatusRunning
@@ -209,15 +280,19 @@ func (m *Machine) Advance(now time.Time) error {
 // nextPhase computes the phase and cycle number that follow the current
 // one, per the Pomodoro cycle rules: after CycleLength focus phases, take
 // a long break and reset the cycle count; otherwise alternate
-// focus/shortBreak.
+// focus/shortBreak. With long breaks off, the last focus phase of a cycle
+// is followed by a short break and the count starts again.
 func (m *Machine) nextPhase() (next Phase, nextCycleNumber int, cycleComplete bool) {
 	switch m.Phase {
 	case PhaseFocus:
-		if m.CycleNumber >= m.Config.CycleLength {
+		if m.CycleNumber >= m.Config.CycleLength && m.Config.LongBreakEnabled {
 			return PhaseLongBreak, m.CycleNumber, true
 		}
 		return PhaseShortBreak, m.CycleNumber, false
 	case PhaseShortBreak:
+		if m.CycleNumber >= m.Config.CycleLength {
+			return PhaseFocus, 1, false
+		}
 		return PhaseFocus, m.CycleNumber + 1, false
 	case PhaseLongBreak:
 		return PhaseFocus, 1, false

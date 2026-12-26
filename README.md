@@ -34,6 +34,10 @@ pomelo start --reminder
 pomelo start --preset deepWork
 pomelo start --focus 50 --short-break 10 --long-break 30 --cycle 3
 
+# Count up instead, with no phases or breaks, for work that doesn't fit
+# a fixed length.
+pomelo start --free "untangle the sync code"
+
 # Control a running session from any terminal.
 pomelo status
 pomelo pause
@@ -58,7 +62,7 @@ pause/resume, `n` skips to the next phase, `q` (or Ctrl-C) stops.
 |------------|------:|------------:|-----------:|------:|
 | `classic`  |   25m |          5m |        15m |     4 |
 | `deepWork` |   50m |         10m |        30m |     3 |
-| `sprint`   |   15m |          5m |        15m |     5 |
+| `sprint`   |   15m |          2m |        15m |     5 |
 | `beginner` |   15m |          8m |        20m |     3 |
 | `hardcore` |   90m |         15m |        30m |     2 |
 
@@ -67,6 +71,40 @@ pomelo presets                       # list all presets
 pomelo config set default_preset deepWork
 pomelo config edit                   # open config.yaml in $EDITOR
 ```
+
+### Free timer
+
+```sh
+pomelo start --free                    # counts up from 0:00 until you stop it
+pomelo start --free --remind-after 90  # one notification after 90 minutes of focus
+```
+
+A free session has no phases, breaks or cycle, so `skip` and the preset
+flags don't apply. Pause and resume work as usual, and paused time
+doesn't count. A session that reaches 8 hours stops itself and logs up to
+then, so a forgotten timer can't run on. In stats it counts as one session
+and its time adds to focus time.
+
+### Settings
+
+`pomelo config set <key> <value>` changes these; `pomelo config edit` opens
+the file.
+
+| Key                         | Default | What it does |
+|-----------------------------|---------|--------------|
+| `auto_start_break`          | `true`  | Start the break as soon as a focus phase ends. |
+| `auto_start_focus`          | `true`  | Start the next focus phase as soon as a break ends. |
+| `long_break_enabled`        | `true`  | `false` makes every break a short one (`--no-long-break` for one session). |
+| `keep_awake`                | `false` | Stop the Mac and its display from sleeping while a session runs (`--keep-awake` for one session). |
+| `free.remind_after_minutes` | `0`     | In a free session, notify once after this many minutes. `0` is never. |
+
+When a phase doesn't start by itself, press `n` or run `pomelo skip` to
+go on. `auto_advance` from older config files still works and sets both
+`auto_start` keys.
+
+The position in the cycle carries through the day: if two focus phases
+ran to their end this morning, the next `pomelo start` begins at cycle
+3/4, so the long break comes when it should.
 
 ### Reminders
 
@@ -97,7 +135,7 @@ Security > Automation.
   Every completed, contiguous span of active time is one `segments` row,
   tagged with an optional task and an optional branch — switching tasks
   mid-session (or pausing/resuming) closes one segment and opens another,
-  so stats stay accurate down to the second.
+  so stats stay accurate. A stretch shorter than a minute isn't logged.
 
 ### Known limitation (v1)
 
