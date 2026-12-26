@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/signal"
@@ -11,7 +12,9 @@ import (
 	"golang.org/x/term"
 
 	"github.com/eskimetalci/pomelo-cli/internal/config"
+	"github.com/eskimetalci/pomelo-cli/internal/notify"
 	"github.com/eskimetalci/pomelo-cli/internal/paths"
+	"github.com/eskimetalci/pomelo-cli/internal/reminders"
 	"github.com/eskimetalci/pomelo-cli/internal/storage"
 	"github.com/eskimetalci/pomelo-cli/internal/timer"
 )
@@ -389,5 +392,27 @@ func statusSuffix(st timer.Status) string {
 		return "  [complete — press n or run `pomelo skip`]"
 	default:
 		return ""
+	}
+}
+
+// notify sends a macOS notification unless they are turned off in config.
+func (s *runningSession) notify(message string) {
+	if !s.cfg.Notifications.Enabled {
+		return
+	}
+	notify.Notify("pomelo", message)
+}
+
+// cleanUpAfterSession does what every ending needs: complete the tied
+// reminder, if that is on, and remove the state file.
+func (s *runningSession) cleanUpAfterSession() {
+	if s.taskID != nil && s.reminderID != "" && s.cfg.Reminders.Enabled && s.cfg.Reminders.CompleteOnSessionEnd {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = reminders.Complete(ctx, s.reminderID)
+		cancel()
+	}
+
+	if statePath, err := paths.StateFile(); err == nil {
+		_ = timer.ClearState(statePath)
 	}
 }

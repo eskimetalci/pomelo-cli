@@ -1,27 +1,15 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"time"
 
-	"github.com/eskimetalci/pomelo-cli/internal/notify"
-	"github.com/eskimetalci/pomelo-cli/internal/paths"
-	"github.com/eskimetalci/pomelo-cli/internal/reminders"
 	"github.com/eskimetalci/pomelo-cli/internal/timer"
 )
 
 // minLoggableSegment is the shortest stretch of time worth a log entry.
 // It matches kMinLoggableSegment in the Pomelo app.
 const minLoggableSegment = time.Minute
-
-// notify sends a macOS notification unless they are turned off in config.
-func (s *runningSession) notify(message string) {
-	if !s.cfg.Notifications.Enabled {
-		return
-	}
-	notify.Notify("pomelo", message)
-}
 
 // maybeRemind sends a free session's one "you've been focusing for…"
 // notification once its focus time passes remindAfter. Paused time
@@ -47,20 +35,6 @@ func (s *runningSession) finishCapped(endedAt time.Time) {
 	if s.done != nil {
 		close(s.done)
 		s.done = nil
-	}
-}
-
-// cleanUpAfterSession does what every ending needs: complete the tied
-// reminder, if that is on, and remove the state file.
-func (s *runningSession) cleanUpAfterSession() {
-	if s.taskID != nil && s.reminderID != "" && s.cfg.Reminders.Enabled && s.cfg.Reminders.CompleteOnSessionEnd {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_ = reminders.Complete(ctx, s.reminderID)
-		cancel()
-	}
-
-	if statePath, err := paths.StateFile(); err == nil {
-		_ = timer.ClearState(statePath)
 	}
 }
 
