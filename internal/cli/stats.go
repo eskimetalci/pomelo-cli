@@ -19,10 +19,11 @@ var (
 
 func init() {
 	cmd := &cobra.Command{
-		Use:   "stats [today|week|month]",
-		Short: "Show focus-time statistics (default: today)",
-		Args:  cobra.MaximumNArgs(1),
-		RunE:  runStats,
+		Use:     "stats [today|week|month]",
+		Aliases: []string{"st"},
+		Short:   "Show focus-time statistics (default: today)",
+		Args:    cobra.MaximumNArgs(1),
+		RunE:    runStats,
 	}
 	cmd.Flags().StringVar(&statsBy, "by", "", "restrict output to one breakdown: branch|task")
 	cmd.Flags().StringVar(&statsRepo, "repo", "", "filter to segments from one repo")
