@@ -14,9 +14,14 @@ freeform label per session.
 
 ## Install
 
+With Go 1.26 or newer:
+
 ```sh
-brew install eskimetalci/pomelo/pomelo
+go install github.com/eskimetalci/pomelo-cli/cmd/pomelo@latest
 ```
+
+This puts `pomelo` in `$(go env GOPATH)/bin`, which needs to be on your
+`PATH`. A Homebrew formula will come with the first tagged release.
 
 (macOS only — the Reminders integration relies on macOS's Reminders app.)
 
