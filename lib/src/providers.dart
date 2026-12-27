@@ -5,16 +5,20 @@ import 'package:riverpod/riverpod.dart';
 
 import 'config.dart';
 import 'paths.dart';
+import 'platform/keep_awake.dart';
 import 'platform/notifications.dart';
 import 'platform/reminders.dart';
 import 'session/focus_session.dart';
 import 'session/session_state.dart';
 import 'storage/database.dart';
+import 'terminal/terminal.dart';
 
 /// Where commands print.
 final outputProvider = Provider<StringSink>((ref) => stdout);
 
 final pathsProvider = Provider<Paths>((ref) => Paths.fromEnvironment());
+
+final terminalProvider = Provider<Terminal>((ref) => ProcessTerminal());
 
 final configFileProvider = Provider<ConfigFile>(
   (ref) => ConfigFile(ref.watch(pathsProvider).configFile),
@@ -41,6 +45,11 @@ final notificationsProvider = Provider<Notifications>(
 
 final remindersProvider = Provider<Reminders>(
   (ref) => Reminders.forThisPlatform(),
+);
+
+/// Keeps the computer awake, until the function it gives back is called.
+final keepAwakeProvider = Provider<Future<void Function()> Function()>(
+  (ref) => keepAwake,
 );
 
 final timerEventBusProvider = Provider<TimerEventBus>((ref) {

@@ -23,6 +23,19 @@ brew install eskimetalci/pomelo/pomelo
 
 ## Usage
 
+Type `pomelo` in the folder you are working in. It opens a menu on the whole
+terminal:
+
+- **New session** picks a timer and a task, and starts it.
+- **Load session** goes on with one you stopped, or that was cut off: the
+  same phase, time left, place in the cycle, task and branch.
+- **Stats** and **Settings** are what the commands below show and change.
+
+Arrow keys choose and change, enter selects, esc goes back. Set `NO_COLOR` to
+do without colors.
+
+Everything works as commands too:
+
 ```sh
 # Start a 25/5/15 "classic" Pomodoro in the current repo, logging against
 # the current branch and an optional task label.
@@ -142,15 +155,16 @@ Security > Automation.
   tagged with an optional task and an optional branch — switching tasks
   mid-session (or pausing/resuming) closes one segment and opens another,
   so stats stay accurate. A stretch shorter than a minute isn't logged.
+  Where a session got to is saved along with it, every minute and whenever
+  something changes, for **Load session**.
 
 ### Known limitation (v1)
 
 `pomelo start` runs in the foreground of one terminal tab. Closing that
 terminal tab (not just backgrounding it) sends `SIGHUP`, which pomelo
-treats as a stop signal on a best-effort basis — but if the terminal kills
-the whole process group before the handler runs, the in-flight segment's
-last few seconds can be lost. Already-completed segments are never
-affected; they're written to SQLite as each one closes.
+treats as a stop signal: the time is logged and the session can be loaded
+again. If pomelo is killed outright, or the power goes, it loses the last
+minute at most.
 
 ## Development
 

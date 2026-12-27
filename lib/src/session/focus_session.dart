@@ -11,6 +11,7 @@ import '../format.dart';
 import '../platform/notifications.dart';
 import '../platform/reminders.dart';
 import '../storage/database.dart';
+import '../storage/saved_session.dart';
 import 'control.dart';
 import 'session_state.dart';
 
@@ -20,10 +21,25 @@ const minimumLogged = Duration(minutes: 1);
 
 /// What a session is started with.
 class SessionSetup {
+  /// Goes on with [saved] where it was.
+  SessionSetup.load(SavedSession saved)
+    : this(
+        id: saved.id,
+        presetName: saved.presetName,
+        timer: saved.position.config,
+        position: saved.position,
+        taskId: saved.taskId,
+        taskName: saved.taskName,
+        branchId: saved.branchId,
+        repoName: saved.repoName,
+        branchName: saved.branchName,
+      );
+
   const SessionSetup({
     required this.id,
     required this.presetName,
     required this.timer,
+    this.position,
     this.completedToday = 0,
     this.taskId,
     this.taskName,
@@ -36,6 +52,9 @@ class SessionSetup {
   final String id;
   final String presetName;
   final CountdownConfig timer;
+
+  /// Where a loaded session goes on from; null for a new one.
+  final CountdownState? position;
 
   /// Focus phases finished earlier today, for the place in the cycle.
   final int completedToday;
@@ -103,10 +122,14 @@ class FocusSession {
 
   StreamSubscription<TimerEvent>? _subscription;
   Timer? _reminderTimer;
+  Timer? _saveTimer;
   Future<void>? _lastNotification;
   bool _ending = false;
   bool _stoppedElsewhere = false;
   final _ended = Completer<SessionEnd>();
+
+  /// Once it has [ended]: whether the session can be loaded to go on.
+  bool canLoad = false;
 
   CountdownState get state => _timer.state;
   String? get taskName => _taskName;
@@ -121,22 +144,33 @@ class FocusSession {
   void Function()? onChange;
 
   void start() {
-    _database.createSession(
-      id: setup.id,
-      presetName: setup.presetName,
-      timer: setup.timer,
-      startedAt: clock.now(),
-    );
+    final position = setup.position;
     _subscription = _events.events.listen(_onEvent);
-    _timer
-      ..updateConfig(setup.timer)
-      ..restoreDailyCyclePosition(setup.completedToday)
-      ..startFocus();
+    if (position == null) {
+      _database.createSession(
+        id: setup.id,
+        presetName: setup.presetName,
+        timer: setup.timer,
+        startedAt: clock.now(),
+      );
+      _timer
+        ..updateConfig(setup.timer)
+        ..restoreDailyCyclePosition(setup.completedToday)
+        ..startFocus();
+    } else {
+      _database.reopenSession(setup.id);
+      _timer
+        ..updateConfig(setup.timer)
+        ..restorePaused(position)
+        ..resume();
+    }
     _save(_writeSnapshot);
+    _saveTimer = Timer.periodic(const Duration(minutes: 1), (_) => _saveAll());
 
-    final remindAfter = setup.timer.freeReminderMinutes ?? 0;
-    if (setup.timer.isFree && remindAfter > 0) {
-      _remindAfter(Duration(minutes: remindAfter));
+    final remindAfter = Duration(minutes: setup.timer.freeReminderMinutes ?? 0);
+    // One that has passed was sent before the session was loaded.
+    if (setup.timer.isFree && state.elapsedAt(clock.now()) < remindAfter) {
+      _remindAfter(remindAfter);
     }
   }
 
@@ -171,10 +205,13 @@ class FocusSession {
     _taskName = name;
     _reminderId = null;
     _save(_writeSnapshot);
+    _save(_savePosition);
   }
 
   Future<SessionEnd> stop({bool fromElsewhere = false}) {
+    if (_ending) return ended;
     _stoppedElsewhere = fromElsewhere;
+    _save(_savePosition); // the timer forgets it when it stops
     _timer.stop();
     return ended;
   }
@@ -232,6 +269,7 @@ class FocusSession {
     }
     if (_ending) return;
     _save(_writeSnapshot);
+    _save(_savePosition);
     onChange?.call();
   }
 
@@ -252,23 +290,59 @@ class FocusSession {
     );
   }
 
+  /// Logs the stretch being timed as over at [endedAt].
   void _logStretch(DateTime endedAt) {
-    final stretch = _stretch;
+    _logSoFar(endedAt);
     _stretch = null;
+  }
+
+  void _logSoFar(DateTime until) {
+    final stretch = _stretch;
     if (stretch == null ||
-        endedAt.difference(stretch.startedAt) < minimumLogged) {
+        until.difference(stretch.startedAt) < minimumLogged) {
       return;
     }
-    _save(
-      () => _database.addLog(
+    _save(() {
+      final logId = stretch.logId;
+      if (logId != null) {
+        _database.extendLog(
+          logId,
+          startedAt: stretch.startedAt,
+          endedAt: until,
+        );
+        return;
+      }
+      stretch.logId = _database.addLog(
         sessionId: setup.id,
         phase: stretch.phase,
         cycleNumber: stretch.cycleNumber,
         startedAt: stretch.startedAt,
-        endedAt: endedAt,
+        endedAt: until,
         taskId: _taskId,
         branchId: setup.branchId,
-      ),
+      );
+    });
+  }
+
+  /// Saves everything so far, so a session that is cut off loses a minute at
+  /// most.
+  void _saveAll() {
+    // A phase that ran out while the computer slept is about to end by
+    // itself, at the right time.
+    if (state.isRunning && state.remainingSeconds == 0) return;
+    _logSoFar(clock.now());
+    _save(_savePosition);
+  }
+
+  void _savePosition() {
+    final position = state.resumePoint;
+    if (position == null) return;
+    _database.savePosition(
+      setup.id,
+      position: position,
+      at: clock.now(),
+      taskId: _taskId,
+      branchId: setup.branchId,
     );
   }
 
@@ -285,6 +359,7 @@ class FocusSession {
   Future<void> _end(SessionEnd how, DateTime at) async {
     _ending = true;
     _reminderTimer?.cancel();
+    _saveTimer?.cancel();
     unawaited(_subscription?.cancel());
     _save(
       () => _database.endSession(
@@ -294,6 +369,14 @@ class FocusSession {
       ),
     );
     _save(_snapshotFile.clear);
+    _save(() {
+      // Nothing worth going on with: it ran to its end, or barely started.
+      if (how == SessionEnd.capped || !_database.hasLogs(setup.id)) {
+        _database.forgetPosition(setup.id);
+      } else {
+        canLoad = true;
+      }
+    });
 
     final reminderId = _reminderId;
     if (reminderId != null &&
@@ -339,9 +422,12 @@ class FocusSession {
 }
 
 class _Stretch {
-  const _Stretch(this.phase, this.cycleNumber, this.startedAt);
+  _Stretch(this.phase, this.cycleNumber, this.startedAt);
 
   final TimerPhase phase;
   final int cycleNumber;
   final DateTime startedAt;
+
+  /// Its log, once it is long enough to have one.
+  int? logId;
 }

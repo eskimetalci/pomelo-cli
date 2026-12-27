@@ -2,20 +2,17 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:clock/clock.dart';
-import 'package:path/path.dart' as p;
 import 'package:pomelo_core/pomelo_core.dart';
-import 'package:uuid/uuid.dart';
 
 import '../config.dart';
 import '../errors.dart';
 import '../format.dart';
 import '../git_repo.dart';
-import '../platform/keep_awake.dart';
 import '../platform/reminders.dart';
 import '../providers.dart';
-import '../session/control.dart';
-import '../session/focus_session.dart';
-import '../session/session_screen.dart';
+import '../session/launcher.dart';
+import '../session/line_view.dart';
+import '../stats/ranges.dart';
 import '../stats/summary.dart';
 import 'pomelo_command.dart';
 
@@ -86,33 +83,30 @@ class StartCommand extends PomeloCommand {
   @override
   Future<void> run() async {
     final task = arguments(max: 1).firstOrNull?.trim() ?? '';
-    final running = await runningSession();
-    if (running != null) {
-      throw PomeloException(
-        'a session is already running (pid ${running.pid}) — use '
-        '`pomelo status`, `pomelo pause`, or `pomelo stop`',
-      );
-    }
+    await launcher.refuseSecond();
 
     final config = ref.read(configProvider);
     final (presetName, timer) = _timer(config);
-    final setup = await _setup(presetName, timer, task);
+    final reminder = argResults!.flag('reminder')
+        ? await _pickReminder()
+        : null;
+    final setup = launcher.newSession(
+      presetName: presetName,
+      timer: timer,
+      taskName: reminder?.title ?? (task.isEmpty ? null : task),
+      reminderId: reminder?.id,
+      repo: await _repo(),
+    );
 
-    if (config.keepAwake || argResults!.flag('keep-awake')) {
-      try {
-        await keepAwake();
-      } on Exception catch (error) {
-        stderr.writeln("Can't keep the Mac awake: $error");
-      }
-    }
-
-    final session = ref.read(focusSessionProvider(setup));
-    final server = await ControlServer.start(paths.socketFile, session.handle);
+    final terminal = ref.read(terminalProvider)..open();
     try {
-      session.start();
-      await SessionScreen(session, out, quickStats: _quickStats).show();
+      await launcher.run(
+        setup,
+        (session) => LineView(session, terminal, out, quickStats: _quickStats),
+        keepAwake: config.keepAwake || argResults!.flag('keep-awake'),
+      );
     } finally {
-      await server.close();
+      terminal.close();
     }
   }
 
@@ -150,19 +144,19 @@ class StartCommand extends PomeloCommand {
     final name = args.option('preset') ?? config.defaultPreset;
     final preset = config.preset(name);
     final waits = args.flag('no-auto-advance');
+    final minutes = Preset(
+      focus: _number('focus') ?? preset.focus,
+      shortBreak: _number('short-break') ?? preset.shortBreak,
+      longBreak: _number('long-break') ?? preset.longBreak,
+      cycleLength: _number('cycle') ?? preset.cycleLength,
+    );
+    final timer = timerFor(minutes, config);
     return (
       name,
-      CountdownConfig(
-        focusDurationSeconds: 60 * (_number('focus') ?? preset.focus),
-        shortBreakDurationSeconds:
-            60 * (_number('short-break') ?? preset.shortBreak),
-        longBreakDurationSeconds:
-            60 * (_number('long-break') ?? preset.longBreak),
-        focusCycleLength: _number('cycle') ?? preset.cycleLength,
-        longBreakEnabled:
-            config.longBreakEnabled && !args.flag('no-long-break'),
-        autoStartBreak: config.autoStartBreak && !waits,
-        autoStartFocus: config.autoStartFocus && !waits,
+      timer.copyWith(
+        longBreakEnabled: timer.longBreakEnabled && !args.flag('no-long-break'),
+        autoStartBreak: timer.autoStartBreak && !waits,
+        autoStartFocus: timer.autoStartFocus && !waits,
       ),
     );
   }
@@ -177,54 +171,15 @@ class StartCommand extends PomeloCommand {
     );
   }
 
-  Future<SessionSetup> _setup(
-    String presetName,
-    CountdownConfig timer,
-    String task,
-  ) async {
-    final database = ref.read(databaseProvider);
-    String? taskName = task.isEmpty ? null : task;
-    String? reminderId;
-    if (argResults!.flag('reminder')) {
-      final reminder = await _pickReminder();
-      (taskName, reminderId) = (reminder.title, reminder.id);
-    }
-
-    final repo = await _repo();
-    final branchId = repo == null
-        ? null
-        : database.branchId(
-            repoId: database.repoId(path: repo.path, name: repo.name),
-            name: repo.branch,
-          );
-    return SessionSetup(
-      id: const Uuid().v4(),
-      presetName: presetName,
-      timer: timer,
-      completedToday: database.focusCompletionsSince(
-        rangeStart('today', clock.now()),
-      ),
-      taskId: taskName == null
-          ? null
-          : database.taskId(taskName, reminderId: reminderId),
-      taskName: taskName,
-      reminderId: reminderId,
-      branchId: branchId,
-      repoName: repo?.name,
-      branchName: repo?.branch,
-    );
-  }
-
-  Future<({String path, String name, String branch})?> _repo() async {
-    final folder = Directory.current.path;
+  Future<GitRepo?> _repo() async {
     final branch = argResults!.option('branch');
-    if (branch != null && branch.isNotEmpty) {
-      final name = argResults!.option('repo') ?? p.basename(folder);
-      return (path: folder, name: name, branch: branch);
-    }
-    final repo = await GitRepo.detect(folder);
-    if (repo == null) return null;
-    return (path: repo.path, name: repo.name, branch: repo.branch);
+    if (branch == null || branch.isEmpty) return repoHere();
+    final folder = Directory.current.path;
+    return GitRepo(
+      path: folder,
+      name: argResults!.option('repo'),
+      branch: branch,
+    );
   }
 
   Future<Reminder> _pickReminder() async {

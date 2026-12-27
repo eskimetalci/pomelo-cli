@@ -25,6 +25,16 @@ String formatMinutes(Duration time) {
   ].join(' ');
 }
 
+/// How long ago something was: `just now`, `5 min ago`, `3 h ago`,
+/// `2 days ago`.
+String formatAgo(Duration time) => switch (time) {
+  Duration(inMinutes: < 1) => 'just now',
+  Duration(inHours: < 1) => '${time.inMinutes} min ago',
+  Duration(inDays: < 1) => '${time.inHours} h ago',
+  Duration(inDays: 1) => 'yesterday',
+  _ => '${time.inDays} days ago',
+};
+
 /// A total of logged time: `1h 05m`, `42m`, or `35s` under a minute.
 String formatTotal(int seconds) {
   final (h, m) = (seconds ~/ 3600, seconds % 3600 ~/ 60);

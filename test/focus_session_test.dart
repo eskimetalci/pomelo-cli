@@ -10,6 +10,9 @@ import 'package:pomelo_cli/src/paths.dart';
 import 'package:pomelo_cli/src/providers.dart';
 import 'package:pomelo_cli/src/session/control.dart';
 import 'package:pomelo_cli/src/session/focus_session.dart';
+import 'package:pomelo_cli/src/session/session_state.dart';
+import 'package:pomelo_cli/src/storage/database.dart';
+import 'package:pomelo_cli/src/storage/saved_session.dart';
 import 'package:pomelo_core/pomelo_core.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -30,10 +33,12 @@ class _Fixture {
     Config? config,
     int completedToday = 0,
     String? reminderId,
-  }) : paths = Paths(tempFolder().path) {
+    Paths? paths,
+    bool load = false,
+  }) : paths = paths ?? Paths(tempFolder().path) {
     final ref = ProviderContainer(
       overrides: [
-        pathsProvider.overrideWithValue(paths),
+        pathsProvider.overrideWithValue(this.paths),
         configProvider.overrideWithValue(config ?? Config()),
         notificationsProvider.overrideWithValue(notifications),
         remindersProvider.overrideWithValue(reminders),
@@ -44,20 +49,35 @@ class _Fixture {
     final database = ref.read(databaseProvider);
     session = ref.read(
       focusSessionProvider(
-        SessionSetup(
-          id: 's1',
-          presetName: 'test',
-          timer: timer,
-          completedToday: completedToday,
-          taskId: database.taskId('first'),
-          taskName: 'first',
-          reminderId: reminderId,
-        ),
+        load
+            ? SessionSetup.load(database.savedSessions().single)
+            : SessionSetup(
+                id: 's1',
+                presetName: 'test',
+                timer: timer,
+                completedToday: completedToday,
+                taskId: database.taskId('first'),
+                taskName: 'first',
+                reminderId: reminderId,
+              ),
       ),
     );
     session.ended.then((how) => end = how);
     session.start();
     async.flushMicrotasks();
+  }
+
+  /// The same session loaded again, by another run of the program.
+  _Fixture loadAgain() =>
+      _Fixture(async, timer: const CountdownConfig(), paths: paths, load: true);
+
+  List<SavedSession> get saved {
+    final database = PomeloDatabase.open(paths.databaseFile);
+    try {
+      return database.savedSessions();
+    } finally {
+      database.close();
+    }
   }
 
   final FakeAsync async;
@@ -344,6 +364,95 @@ void main() {
       _on(_free, (f) {
         expect(f.session.skip, throwsA(isA<PomeloException>()));
         expect(f.cubit.state.isRunning, isTrue);
+      });
+    });
+  });
+
+  group('loading a session', () {
+    test('goes on where it was stopped, as the same session', () {
+      final timer = _pomodoro.copyWith(
+        focusCycleLength: 2,
+        autoStartFocus: false,
+      );
+      _on(timer, (f) {
+        f
+          ..wait(minutes: 25 + 5) // the break is over, and waits
+          ..session.skip()
+          ..wait(minutes: 10)
+          ..stop();
+        expect(f.session.canLoad, isTrue);
+        f.wait(hours: 20);
+
+        final again = f.loadAgain();
+        expect(again.session.setup.timer, timer);
+        expect(again.session.taskName, 'first');
+        expect(again.snapshot, containsPair('cycle_number', 2));
+        expect(again.row['status'], 'running');
+        expect(again.row['ended_at'], isNull);
+        again
+          ..wait(minutes: 15 + 3)
+          ..stop();
+        expect(again.logged, [
+          ('focus', 1, 25, 'first'),
+          ('shortBreak', 1, 5, 'first'),
+          ('focus', 2, 10, 'first'),
+          ('focus', 2, 15, 'first'),
+          ('longBreak', 2, 3, 'first'),
+        ]);
+        expect(again.row['status'], 'stopped');
+        expect(again.completions, 2);
+      });
+    });
+
+    test('works when the program was killed, losing a minute at most', () {
+      _on(_pomodoro, (f) {
+        f.wait(minutes: 10, seconds: 40);
+        // Nothing ends it: this is what is on disk if the power goes.
+        expect(f.logged, [('focus', 1, 10, 'first')]);
+        final position = f.saved.single.position;
+        expect(position.phase, TimerPhase.focus);
+        expect(position.remainingSeconds, 15 * 60);
+      });
+    });
+
+    test('keeps the task it was switched to', () {
+      _on(_pomodoro, (f) {
+        f
+          ..wait(minutes: 5)
+          ..session.switchTask('second')
+          ..stop();
+        expect(f.saved.single.taskName, 'second');
+      });
+    });
+
+    test('a free session goes on counting, and does not remind twice', () {
+      _on(_free.copyWith(freeReminderMinutes: 45), (f) {
+        f
+          ..wait(minutes: 50)
+          ..stop();
+        final again = f.loadAgain()..wait(minutes: 10);
+        expect(again.session.state.elapsedSeconds, 60 * 60);
+        expect(again.notifications.sent, isEmpty);
+        again.stop();
+      });
+    });
+
+    test('there is nothing to load from one that barely started', () {
+      _on(_pomodoro, (f) {
+        f
+          ..wait(seconds: 30)
+          ..stop();
+        expect(f.session.canLoad, isFalse);
+        expect(f.saved, isEmpty);
+      });
+    });
+
+    test('or from a free one that reached its eight hours', () {
+      _on(_free, (f) {
+        f.wait(hours: 9);
+        expect(f.end, SessionEnd.capped);
+        expect(f.session.canLoad, isFalse);
+        expect(f.saved, isEmpty);
       });
     });
   });

@@ -108,6 +108,38 @@ class CountdownState with _$CountdownState {
     return (inRound ? focusCyclesDone + 1 : focusCyclesDone).clamp(1, length);
   }
 
+  /// Where to go on from later, as a paused state: the phase in progress with
+  /// what is left of it, or after a finished phase the whole next one. Null
+  /// at rest. `CountdownCubit.restorePaused` takes it back.
+  CountdownState? get resumePoint => map(
+    idle: (_) => null,
+    paused: (state) => state,
+    running: (state) => CountdownState.paused(
+      config: state.config,
+      phase: state.phase,
+      remainingSeconds: remainingSeconds,
+      remainingFocusCycles: state.remainingFocusCycles,
+      totalSeconds: phaseTotalSeconds,
+    ),
+    completed: (state) {
+      final length = state.config.focusCycleLength;
+      final left = length - state.completedInCycle;
+      final (phase, cycles) = state.isCycleComplete
+          ? (TimerPhase.longBreak, length)
+          : state.completedPhase == TimerPhase.focus
+          ? (TimerPhase.shortBreak, left)
+          : (TimerPhase.focus, left > 0 ? left : length);
+      final seconds = state.config.getDurationForPhase(phase);
+      return CountdownState.paused(
+        config: state.config,
+        phase: phase,
+        remainingSeconds: seconds,
+        remainingFocusCycles: cycles,
+        totalSeconds: seconds,
+      );
+    },
+  );
+
   int get focusCyclesDone => map(
     idle: (_) => 0,
     running: (state) =>

@@ -291,6 +291,15 @@ class CountdownCubit extends Cubit<CountdownState> {
     _eventBus.publish(const TimerStopped());
   }
 
+  /// Puts the timer where [point] says, a [CountdownState.resumePoint] from
+  /// an earlier run, in either mode. It stays paused until [resume]. Does
+  /// nothing unless the timer is idle.
+  void restorePaused(CountdownState point) {
+    if (!state.isIdle || !point.isPaused) return;
+    _sessionId = const Uuid().v4();
+    emit(point);
+  }
+
   /// Brings back a free session that was running or paused when the app was
   /// killed. [endTime] is when it reaches the cap;
   /// [pausedRemainingSeconds] is set when it was paused. Does nothing unless

@@ -4,7 +4,8 @@ import 'package:path/path.dart' as p;
 
 /// The git repository a folder is in, and the branch it is on.
 class GitRepo {
-  const GitRepo({required this.path, required this.branch});
+  GitRepo({required this.path, required this.branch, String? name})
+    : name = name ?? p.basename(path);
 
   /// The repository's top folder.
   final String path;
@@ -12,7 +13,7 @@ class GitRepo {
   /// The branch, or a short commit id when none is checked out.
   final String branch;
 
-  String get name => p.basename(path);
+  final String name;
 
   /// The repository [folder] is in, or null outside one, so a session can
   /// just be logged without a branch.

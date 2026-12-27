@@ -15,8 +15,11 @@ import 'src/commands/stats_command.dart';
 import 'src/commands/status_command.dart';
 import 'src/commands/version_command.dart';
 import 'src/errors.dart';
+import 'src/menu/menu_app.dart';
+import 'src/providers.dart';
 
-/// Runs one command and returns the exit code. Problems go to [errors].
+/// Runs one command, or the menu when there is none, and returns the exit
+/// code. Problems go to [errors].
 Future<int> runPomelo(
   List<String> args, {
   List<Override> overrides = const [],
@@ -25,7 +28,10 @@ Future<int> runPomelo(
   final err = errors ?? stderr;
   final ref = ProviderContainer(overrides: overrides);
   final runner =
-      CommandRunner<void>('pomelo', 'A git-aware Pomodoro focus timer.')
+      CommandRunner<void>(
+          'pomelo',
+          'A git-aware Pomodoro focus timer. By itself, `pomelo` opens the menu.',
+        )
         ..addCommand(StartCommand(ref))
         ..addCommand(StatusCommand(ref))
         ..addCommand(
@@ -67,7 +73,12 @@ Future<int> runPomelo(
         ..addCommand(RemindersCommand(ref))
         ..addCommand(VersionCommand(ref));
   try {
-    await runner.run(args);
+    final terminal = ref.read(terminalProvider);
+    if (args.isEmpty && terminal.hasKeyboard && terminal.hasScreen) {
+      await MenuApp(ref).run();
+    } else {
+      await runner.run(args);
+    }
     return 0;
   } on UsageException catch (error) {
     err.writeln(error);

@@ -6,7 +6,7 @@ abstract class _ControlCommand extends PomeloCommand {
   _ControlCommand(super.ref);
 
   Future<String> send(ControlCommand command) async {
-    if (await runningSession() == null) throw noSession;
+    if (await launcher.findRunning() == null) throw noSession;
     return sendCommand(paths.socketFile, command);
   }
 }

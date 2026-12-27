@@ -17,7 +17,7 @@ class StatusCommand extends PomeloCommand {
   @override
   Future<void> run() async {
     arguments(max: 0);
-    final session = await runningSession();
+    final session = await launcher.findRunning();
     if (session == null) {
       out.writeln('No session running.');
       return;
