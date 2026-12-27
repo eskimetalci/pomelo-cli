@@ -34,7 +34,10 @@ class FakeTerminal extends Terminal {
   bool get hasScreen => true;
 
   @override
-  bool get hasColor => false;
+  bool hasColor = false;
+
+  @override
+  bool hasTrueColor = false;
 
   bool isOpen = false;
 

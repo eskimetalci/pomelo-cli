@@ -2,6 +2,15 @@ import 'dart:math';
 
 import 'terminal.dart';
 
+/// A color for a pixel: [rgb], or on a terminal with only 256 colors the
+/// [nearest] of those.
+class Shade {
+  const Shade(this.rgb, this.nearest);
+
+  final int rgb;
+  final int nearest;
+}
+
 /// Draws whole screens in the middle of a [Terminal].
 class Screen {
   const Screen(this.terminal);
@@ -16,6 +25,21 @@ class Screen {
 
   String _color(String code, String text) =>
       terminal.hasColor && text.isNotEmpty ? '\x1b[${code}m$text\x1b[0m' : text;
+
+  /// One character of two pixels, one above the other. Null is an empty one.
+  String pixels(Shade? top, Shade? bottom) => switch ((top, bottom)) {
+    (null, null) => ' ',
+    (final top?, null) => _color('38;${_code(top)}', '▀'),
+    (null, final bottom?) => _color('38;${_code(bottom)}', '▄'),
+    (final top?, final bottom?) =>
+      terminal.hasColor
+          ? _color('38;${_code(top)};48;${_code(bottom)}', '▀')
+          : '█',
+  };
+
+  String _code(Shade shade) => terminal.hasTrueColor
+      ? '2;${shade.rgb >> 16};${shade.rgb >> 8 & 0xff};${shade.rgb & 0xff}'
+      : '5;${shade.nearest}';
 
   /// Whether big letters [width] wide and a screen of [height] lines fit.
   bool fits({required int width, required int height}) =>

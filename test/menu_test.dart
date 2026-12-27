@@ -7,6 +7,7 @@ import 'package:pomelo_cli/src/providers.dart';
 import 'package:pomelo_cli/src/session/control.dart';
 import 'package:pomelo_cli/src/session/session_state.dart';
 import 'package:pomelo_cli/src/storage/database.dart';
+import 'package:pomelo_cli/src/terminal/icon.dart';
 import 'package:pomelo_cli/src/terminal/screen.dart';
 import 'package:pomelo_cli/src/terminal/terminal.dart';
 import 'package:pomelo_core/pomelo_core.dart';
@@ -270,6 +271,27 @@ void main() {
       await terminal.see('██');
       terminal.press('q');
     });
+  });
+
+  test('the icon is beside the menu, where there is room', () async {
+    await menu(() async {
+      // Its middle: the segments meet around the core.
+      expect(terminal.screen, contains(RegExp(r'▀▀▀▀   ▀▀▀▀ +STATS')));
+      terminal
+        ..columns = 30
+        ..press('resize');
+      await Future<void>.delayed(Duration.zero);
+      expect(terminal.screen, isNot(contains('▀')));
+      terminal.press('q');
+    });
+  });
+
+  test('the icon is as wide in color, in the colors there are', () {
+    final screen = Screen(terminal..hasColor = true);
+    expect(icon(screen).map(visibleLength), List.filled(6, iconWidth));
+    expect(icon(screen).join(), contains('38;5;210'));
+    terminal.hasTrueColor = true;
+    expect(icon(screen).join(), contains('38;2;246;150;141'));
   });
 
   test('keys are told apart in what a terminal sends', () {

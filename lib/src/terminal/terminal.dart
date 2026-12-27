@@ -27,6 +27,9 @@ abstract class Terminal {
   /// Whether to use colors.
   bool get hasColor;
 
+  /// Whether those can be any color, and not only the usual 256.
+  bool get hasTrueColor;
+
   void write(String text);
 
   /// Starts listening for keys. A [fullScreen] program gets an empty screen,
@@ -114,6 +117,12 @@ class ProcessTerminal extends Terminal {
   @override
   late final bool hasColor =
       hasScreen && (Platform.environment['NO_COLOR'] ?? '').isEmpty;
+
+  @override
+  late final bool hasTrueColor = const {
+    'truecolor',
+    '24bit',
+  }.contains(Platform.environment['COLORTERM']);
 
   @override
   void write(String text) => stdout.write(text);

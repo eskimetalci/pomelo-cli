@@ -16,6 +16,7 @@ import '../stats/render.dart';
 import '../stats/summary.dart';
 import '../storage/saved_session.dart';
 import '../terminal/big_text.dart';
+import '../terminal/icon.dart';
 import '../terminal/screen.dart';
 import '../terminal/terminal.dart';
 import '../version.dart';
@@ -82,6 +83,7 @@ class MenuApp {
         [for (final name in pages.keys) _Item(name), const _Item('QUIT')],
         selected: selected,
         width: 14,
+        beside: icon(_screen),
         hints: '↑↓ choose   enter select   q quit',
       );
       if (picked == null || picked == pages.length) return;
@@ -294,7 +296,7 @@ class MenuApp {
   Future<void> _about() async {
     while (true) {
       _screen.draw([
-        ..._title('ABOUT'),
+        if (_screen.fits(width: 40, height: 20)) ...[...icon(_screen), ''],
         'pomelo $pomeloVersion',
         _screen.dim('A git-aware Pomodoro focus timer'),
         '',
@@ -325,13 +327,15 @@ class MenuApp {
       const {'esc', 'backspace', 'q', 'Q', 'ctrl-c'}.contains(key);
 
   /// Shows [items] under [top] and returns the one entered, or null to go
-  /// back. Items that can change do so in place.
+  /// back. Items that can change do so in place. [beside] is a picture as
+  /// high as the items, for a window with room for it.
   Future<int?> _pick(
     List<String> Function() top, // drawn again when the window changes
     List<_Item> items, {
     required String hints,
     int selected = 0,
     int width = 0,
+    List<String> beside = const [],
     String Function()? about,
   }) async {
     final hasValues = items.any((item) => item.value != null);
@@ -341,13 +345,17 @@ class MenuApp {
     // Wide enough that a longer value doesn't move the lines.
     if (hasValues) width = visibleLength(labels.first) + 26;
     while (true) {
+      final rows = block([
+        for (final (i, item) in items.indexed)
+          _row(labels[i], item, isSelected: i == selected),
+      ], width: width);
       _screen.draw([
         ...top(),
         '',
-        ...block([
-          for (final (i, item) in items.indexed)
-            _row(labels[i], item, isSelected: i == selected),
-        ], width: width),
+        if (beside.length == rows.length && _screen.fits(width: 40, height: 1))
+          for (final (i, row) in rows.indexed) '${beside[i]}     $row'
+        else
+          ...rows,
         '',
         _screen.dim(about?.call() ?? ''),
         _screen.yellow(_message),
