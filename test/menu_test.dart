@@ -273,16 +273,20 @@ void main() {
     });
   });
 
-  test('the icon is beside the menu, where there is room', () async {
+  test('the icon is on About, where there is room', () async {
+    // Its middle: the segments meet around the core.
+    final middle = RegExp('▀▀▀▀   ▀▀▀▀');
     await menu(() async {
-      // Its middle: the segments meet around the core.
-      expect(terminal.screen, contains(RegExp(r'▀▀▀▀   ▀▀▀▀ +STATS')));
+      expect(terminal.screen, isNot(contains(middle)));
+      await terminal.keys(['up', 'up', 'enter']);
+      await terminal.see(middle);
       terminal
-        ..columns = 30
+        ..rows = 16
         ..press('resize');
       await Future<void>.delayed(Duration.zero);
-      expect(terminal.screen, isNot(contains('▀')));
-      terminal.press('q');
+      expect(terminal.screen, isNot(contains(middle)));
+      expect(terminal.screen, contains('MIT license'));
+      await terminal.keys(['esc', 'q']);
     });
   });
 
