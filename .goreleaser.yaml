@@ -38,17 +38,22 @@ changelog:
       - "^test:"
       - "^chore:"
 
-brews:
+homebrew_casks:
   - name: pomelo
     repository:
       owner: eskimetalci
       name: homebrew-pomelo
       token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
-    directory: Formula
     homepage: "https://github.com/eskimetalci/pomelo-cli"
     description: "A git-aware Pomodoro focus timer for the terminal"
-    license: "MIT"
-    install: |
-      bin.install "pomelo"
-    test: |
-      system "#{bin}/pomelo", "version"
+    binaries:
+      - pomelo
+    # The binary isn't signed or notarised, and Homebrew quarantines what
+    # a cask installs, so macOS would refuse to run it. Clear the flag.
+    hooks:
+      post:
+        install: |
+          if OS.mac?
+            system_command "/usr/bin/xattr",
+              args: ["-dr", "com.apple.quarantine", "#{staged_path}/pomelo"]
+          end
