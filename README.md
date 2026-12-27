@@ -6,11 +6,12 @@ working on, and logs focus time against that branch — and, optionally, a
 freeform task label — so you can see where your focus time actually went.
 
 Inspired by [Pomelo](https://pomelo.meloflow.dev), a
-Pomodoro/task-manager app for iOS/Android. `pomelo` is a from-scratch,
-dev-focused rewrite: it reuses that app's timer phase logic, presets, and
+Pomodoro/task-manager app for iOS/Android. `pomelo` is a
+dev-focused take on it: it reuses that app's timer phase logic, presets, and
 time-log data shape, but adds the thing the app never had — automatic git
 branch attribution — and drops its task-management UI in favor of a single
-freeform label per session.
+freeform label per session. The shared timer is a Dart package of its own,
+[`pomelo_core`](packages/pomelo_core).
 
 ## Install
 
@@ -154,12 +155,23 @@ affected; they're written to SQLite as each one closes.
 ## Development
 
 ```sh
-go build ./...
-go vet ./...
-go test ./...
+dart pub get
+dart run bin/pomelo.dart status
+dart analyze
+dart test
 
-goreleaser build --snapshot --clean   # build a local universal darwin binary
+cd packages/pomelo_core               # the timer has its own tests
+dart pub get
+dart test
+dart run build_runner build           # after changing a freezed class
 ```
+
+`tool/package.sh 0.0.0` builds the archive a release has, for the machine it
+runs on. It holds the program and the SQLite library it loads, so
+`dart compile exe` won't do.
+
+Pushing a tag such as `v0.2.0` releases it: the workflow builds for Apple
+silicon and Intel, publishes both archives and updates the Homebrew formula.
 
 ## License
 

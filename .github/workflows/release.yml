@@ -9,21 +9,57 @@ permissions:
   contents: write
 
 jobs:
-  goreleaser:
-    runs-on: macos-latest
+  # A build only runs on the kind of Mac it was made on.
+  build:
+    strategy:
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+      - run: tool/package.sh "${GITHUB_REF_NAME#v}"
+      - run: build/cli/bundle/bin/pomelo version
+      - uses: actions/upload-artifact@v4
         with:
-          fetch-depth: 0
+          name: ${{ matrix.os }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
 
-      - uses: actions/setup-go@v5
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          go-version: "1.26"
+          repository: eskimetalci/homebrew-pomelo
+          token: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          path: tap
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
 
-      - uses: goreleaser/goreleaser-action@v6
-        with:
-          version: latest
-          args: release --clean
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+      - name: Publish the release
+        run: |
+          (cd dist && shasum -a 256 -- *.tar.gz > checksums.txt)
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
+
+      - name: Update the Homebrew tap
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          mkdir -p tap/Formula
+          tool/homebrew_formula.sh "$version" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
+            "dist/pomelo_${version}_darwin_arm64.tar.gz" \
+            "dist/pomelo_${version}_darwin_amd64.tar.gz" \
+            > tap/Formula/pomelo.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/pomelo.rb
+          git diff --cached --quiet || git commit -m "pomelo $version"
+          git push

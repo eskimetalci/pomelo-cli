@@ -7,14 +7,41 @@ on:
 
 jobs:
   test:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
 
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.26"
+      - run: dart pub get --enforce-lockfile
+      - run: dart pub get
+        working-directory: packages/pomelo_core
 
-      - run: go build ./...
-      - run: go vet ./...
-      - run: go test ./...
+      - run: dart format --output none --set-exit-if-changed .
+      - run: dart analyze --fatal-infos . packages/pomelo_core
+      - run: dart test
+      - run: dart test
+        working-directory: packages/pomelo_core
+
+  # Installs the archive a release would have, the way a release installs it.
+  homebrew:
+    runs-on: macos-latest
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+
+      - run: tool/package.sh 0.0.0-ci
+      - name: Install it with Homebrew
+        run: |
+          brew tap-new --no-git ci/pomelo
+          archive=$(echo "$PWD"/dist/*.tar.gz)
+          tool/homebrew_formula.sh 0.0.0-ci "file://$PWD/dist" "$archive" "$archive" \
+            > "$(brew --repository ci/pomelo)/Formula/pomelo.rb"
+          brew install ci/pomelo/pomelo
+          brew test ci/pomelo/pomelo
