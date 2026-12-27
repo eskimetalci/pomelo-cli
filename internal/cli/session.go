@@ -15,6 +15,7 @@ import (
 	"github.com/eskimetalci/pomelo-cli/internal/notify"
 	"github.com/eskimetalci/pomelo-cli/internal/paths"
 	"github.com/eskimetalci/pomelo-cli/internal/reminders"
+	"github.com/eskimetalci/pomelo-cli/internal/stats"
 	"github.com/eskimetalci/pomelo-cli/internal/storage"
 	"github.com/eskimetalci/pomelo-cli/internal/timer"
 )
@@ -94,8 +95,10 @@ func (s *runningSession) run() error {
 	defer signal.Stop(sigCh)
 
 	fmt.Print(s.headerLine() + "\r\n")
-	if isTerminal {
-		fmt.Print("[space] pause/resume   [n] skip   [q] stop\r\n")
+	if isTerminal && s.machine.Config.IsFree() {
+		fmt.Print("[space] pause/resume   [s] stats   [q] stop\r\n")
+	} else if isTerminal {
+		fmt.Print("[space] pause/resume   [n] skip   [s] stats   [q] stop\r\n")
 	} else {
 		fmt.Print("(no TTY detected — control this session with `pomelo pause|resume|skip|stop|switch` from another terminal)\r\n")
 	}
@@ -103,13 +106,33 @@ func (s *runningSession) run() error {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 
+	// confirmingStop guards the 'q'/Ctrl-C keypress behind a y/N prompt so
+	// an accidental keystroke doesn't end the session. It only applies to
+	// that in-terminal keypress: `pomelo stop` from another terminal (or a
+	// caught OS signal) is already a deliberate action and stops
+	// immediately.
+	confirmingStop := false
+
 	for {
 		select {
 		case <-ticker.C:
 			s.tick(statePath)
-			s.redraw()
+			if !confirmingStop {
+				s.redraw()
+			}
 
 		case key := <-keyCh:
+			if confirmingStop {
+				confirmingStop = false
+				if key == 'y' || key == 'Y' {
+					s.doStop()
+					fmt.Print("\r\nStopped.\r\n")
+					return nil
+				}
+				fmt.Print("\r\n")
+				s.redraw()
+				continue
+			}
 			switch key {
 			case ' ':
 				s.togglePause()
@@ -118,10 +141,12 @@ func (s *runningSession) run() error {
 				if _, err := s.doSkip(); err == nil {
 					s.writeState(statePath)
 				}
+			case 's', 'S':
+				s.printQuickStats()
 			case 'q', 'Q', 3: // 3 == Ctrl-C while in raw mode
-				s.doStop()
-				fmt.Print("\r\nStopped.\r\n")
-				return nil
+				fmt.Print("\r\n\x1b[KStop session? [y/N] ")
+				confirmingStop = true
+				continue
 			}
 			s.redraw()
 
@@ -133,7 +158,9 @@ func (s *runningSession) run() error {
 				return nil
 			}
 			s.writeState(statePath)
-			s.redraw()
+			if !confirmingStop {
+				s.redraw()
+			}
 
 		case <-sigCh:
 			s.doStop()
@@ -342,6 +369,30 @@ func (s *runningSession) writeState(statePath string) {
 		st.RemainingSeconds = int(s.machine.RemainingAtPause.Seconds())
 	}
 	_ = timer.WriteState(statePath, st)
+}
+
+// printQuickStats prints a one-line "today" summary without disturbing the
+// running timer, for the `s` in-session keypress shortcut.
+func (s *runningSession) printQuickStats() {
+	since, _ := rangeSince("today") // "today" is always a valid range
+	records, err := s.db.FocusSegmentsSince(since)
+	if err != nil {
+		fmt.Printf("\r\n(stats unavailable: %v)\r\n", err)
+		return
+	}
+	summary := stats.Aggregate(records)
+
+	fmt.Printf("\r\ntoday: %s focus across %d session(s)",
+		stats.FormatSeconds(summary.Totals.TotalSeconds), summary.Totals.SessionCount)
+	if len(summary.ByBranch) > 0 {
+		top := summary.ByBranch[0]
+		fmt.Printf("  ·  top branch: %s (%s)", top.Label, stats.FormatSeconds(top.Seconds))
+	}
+	if len(summary.ByTask) > 0 {
+		top := summary.ByTask[0]
+		fmt.Printf("  ·  top task: %s (%s)", top.Label, stats.FormatSeconds(top.Seconds))
+	}
+	fmt.Print("\r\n")
 }
 
 func (s *runningSession) redraw() {

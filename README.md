@@ -46,15 +46,20 @@ pomelo switch "reviewing PR #42"   # keep the branch, change the task
 pomelo skip                        # force-advance to the next phase
 pomelo stop                        # end the session and log the final segment
 
-# See where your focus time went.
+# See where your focus time went (`st` works as a shorthand for `stats`).
 pomelo stats            # today, by default
-pomelo stats week
+pomelo st week
 pomelo stats month --by branch
 pomelo stats today --repo pomelo-cli
 ```
 
 While `pomelo start` is running in its owning terminal: `space` toggles
-pause/resume, `n` skips to the next phase, `q` (or Ctrl-C) stops.
+pause/resume, `n` skips to the next phase, `s` prints a quick "today"
+stats summary inline without interrupting the timer, `q` (or Ctrl-C)
+prompts to confirm before stopping (any key other than `y` cancels).
+`pomelo stop` from another terminal skips the prompt and stops
+immediately, since typing out the command is already a deliberate
+action.
 
 ### Presets
 
