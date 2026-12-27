@@ -188,7 +188,11 @@ func readKeys(ch chan<- byte) {
 }
 
 func (s *runningSession) tick(statePath string) {
-	now := time.Now()
+	s.tickAt(time.Now(), statePath)
+}
+
+// tickAt is tick with the clock passed in.
+func (s *runningSession) tickAt(now time.Time, statePath string) {
 	if res, ok := s.machine.CompletePhaseIfExpired(now); ok {
 		s.onPhaseFinished(res)
 		if res.SessionEnded {
@@ -446,12 +450,15 @@ func statusSuffix(st timer.Status) string {
 	}
 }
 
+// sendNotification is the notification sender; tests replace it.
+var sendNotification = notify.Notify
+
 // notify sends a macOS notification unless they are turned off in config.
 func (s *runningSession) notify(message string) {
 	if !s.cfg.Notifications.Enabled {
 		return
 	}
-	notify.Notify("pomelo", message)
+	sendNotification("pomelo", message)
 }
 
 // cleanUpAfterSession does what every ending needs: complete the tied
